@@ -5,14 +5,14 @@ import re
 from email.utils import parsedate_to_datetime
 
 from .. import parse
-from ..http import first, get, rss_items
+from ..http import each_feed, first
 from ..models import Deal
 
 
-def fetch(cfg: dict) -> list[Deal]:
+def fetch(cfg: dict, state=None) -> list[Deal]:
     deals, seen = [], set()
-    for url in cfg.get("feeds", []):
-        for it in rss_items(get(url)):
+    for _url, items in each_feed(cfg.get("feeds", [])):
+        for it in items:
             link = first(it, "link")
             guid = first(it, "guid") or link
             m = re.search(r"/(\d+)\.html", guid)

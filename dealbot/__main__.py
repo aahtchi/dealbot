@@ -10,10 +10,12 @@ import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import pipeline, results_log
+from . import feedback, pipeline, results_log
+from .ai_score import Scorer
 from .models import Deal
 from .notifiers import NOTIFIERS
 from .sources import REGISTRY
+from .state import State
 from .store import SeenStore
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -30,31 +32,50 @@ def load_env_file(path: Path) -> None:
             os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
-def route_matches(deal: Deal, route: dict) -> bool:
+def verdict_matches(deal: Deal, route: dict) -> bool:
+    """Routes can be limited to AI verdicts, e.g. verdicts = ["SKIP"]; "none" = not scored."""
+    wanted = route.get("verdicts")
+    if not wanted:
+        return True
+    return (deal.verdict.verdict if deal.verdict else "none") in wanted
+
+
+def route_matches(deal: Deal, route: dict, check_verdict: bool = True) -> bool:
+    if check_verdict and not verdict_matches(deal, route):
+        return False
     if deal.fulfillment not in route.get("fulfillment", [deal.fulfillment]):
         return False
-    pct = deal.pct_off or 0
-    if pct < route.get("min_pct", 0) or pct >= route.get("max_pct", 1000):
-        return False
+    if deal.trusted:
+        pass                      # an account you trust: send everything it posts
+    else:
+        pct = deal.pct_off or 0
+        if pct < route.get("min_pct", 0) or pct >= route.get("max_pct", 1000):
+            return False
     stores = route.get("stores", [])
-    if stores and deal.store not in stores:
+    if stores and deal.store not in stores and not deal.trusted:
         return False
     sources = route.get("sources", [])
     return not sources or deal.source in sources
 
 
-def collect(cfg: dict, only: str | None = None) -> list[Deal]:
+def collect(cfg: dict, state: State, only: str | None = None) -> list[Deal]:
     deals = []
     for name, fetch in REGISTRY.items():
-        scfg = cfg.get("sources", {}).get(name, {})
+        scfg = dict(cfg.get("sources", {}).get(name, {}))
         if not scfg.get("enabled") or (only and name != only):
             continue
+        every = scfg.get("every_minutes", 0)
+        if not only and every and not state.due(name, every):
+            print(f"[source] {name}: not due yet (runs every {every} min)")
+            continue
+        scfg["_area"] = cfg.get("area", {})
         try:
-            got = fetch(scfg)
+            got = fetch(scfg, state)
+            state.ran(name)
             print(f"[source] {name}: {len(got)} items")
             deals.extend(got)
-        except Exception as e:  # one broken feed must not stop the others
-            print(f"[source] {name}: FAILED ({type(e).__name__}: {e})")
+        except Exception as e:  # one broken source must not stop the others
+            print(f"[source] {name}: FAILED ({type(e).__name__}: {str(e)[:200]})")
     return deals
 
 
@@ -93,7 +114,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"FAILED {r['name']}: {e}")
         return 0 if ok else 1
 
-    deals = [pipeline.enrich(d, cfg) for d in collect(cfg, args.source)]
+    state = State(Path(args.db).parent / "state.json")
+    deals = [pipeline.enrich(d, cfg) for d in collect(cfg, state, args.source)]
     passed = []
     for d in deals:
         why = pipeline.reject_reason(d, cfg)
@@ -111,25 +133,54 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[filter] {len(unique)} of {len(deals)} deals pass the rule"
           + (f" ({len(passed) - len(unique)} duplicates merged)" if len(passed) > len(unique) else ""))
 
-    seen = None if args.dry_run else SeenStore(args.db)
+    # The database also holds AI verdicts; a practice run reads/saves those but never marks alerts sent.
+    db = SeenStore(args.db)
+    seen = None if args.dry_run else db
+
+    def already_sent(r, d):
+        return seen and (seen.was_sent(r["name"], d.key, d.price)
+                         or seen.was_sent(r["name"], d.fingerprint, d.price))
+
+    # AI verdicts for everything that's new to at least one stream (one parallel batch).
+    if not args.dry_run:
+        try:
+            got = feedback.collect(cfg, db, state)
+            if got:
+                print(f"[feedback] {got} new 👍/👎 ratings saved")
+        except Exception as e:
+            print(f"[feedback] could not read ratings: {type(e).__name__}: {e}")
+    candidates = {d.key: d for r in routes for d in unique
+                  if route_matches(d, r, check_verdict=False) and not already_sent(r, d)}
+    scorer = Scorer(cfg.get("ai", {}))
+    pending: set[str] = set()
+    if scorer.enabled:
+        n, pending = scorer.score_all(list(candidates.values()), db, feedback.prompt_examples(db))
+        print(f"[ai] {n} newly scored, {len(candidates) - n - len(pending)} from saved verdicts"
+              + (f", {len(pending)} waiting for next run" if pending else ""))
+    else:
+        print("[ai] off (no ANTHROPIC_API_KEY or [ai] enabled = false): sending unscored")
+
     log_path = Path(args.db).parent / "alerts_log.csv"
     cap = cfg["deal_rule"].get("max_alerts_per_run", 15)
     sent = failures = 0
     sent_rows = []
     for r in routes:
         count = 0
+        target = os.environ.get(r.get("target_env", ""), "")
+        if not args.dry_run and r.get("notifier") != "console" and not target:
+            print(f"[send] {r['name']}: waiting for the {r.get('target_env')} secret (skipped)")
+            continue
         for d in unique:
-            if count >= cap or not route_matches(d, r):
+            if count >= cap or d.key in pending or not route_matches(d, r):
                 continue
-            if seen and (seen.was_sent(r["name"], d.key, d.price)
-                         or seen.was_sent(r["name"], d.fingerprint, d.price)):
+            if already_sent(r, d):
                 continue
             if args.dry_run:
                 NOTIFIERS["console"](d, r, None, cfg)
                 count += 1
                 continue
             try:
-                if NOTIFIERS[r["notifier"]](d, r, os.environ.get(r.get("target_env", ""), ""), cfg):
+                if NOTIFIERS[r["notifier"]](d, r, target, cfg):
                     seen.mark_sent(r["name"], d.key, d.price)
                     seen.mark_sent(r["name"], d.fingerprint, d.price)
                     results_log.append(log_path, r["name"], d)
@@ -141,8 +192,9 @@ def main(argv: list[str] | None = None) -> int:
         sent += count
     if seen:
         seen.prune()
-        seen.close()
+        state.save()
         results_log.write_github_summary(sent_rows)
+    db.close()
     print(f"[done] {'would send' if args.dry_run else 'sent'} {sent} alerts, {failures} failures")
     return 1 if failures and not sent else 0
 

@@ -14,7 +14,7 @@ def enrich(deal: Deal, cfg: dict) -> Deal:
         deal.price = parse.price_from_title(deal.title)
     if deal.normal_price is None:
         deal.normal_price = parse.normal_price(text, deal.price)
-    computed = parse.pct_off(deal.price, deal.normal_price)
+    computed = deal.pct_off if deal.pct_off is not None else parse.pct_off(deal.price, deal.normal_price)
     stated, sale_event = parse.stated_pct(text)
     deal.pct_off = computed if computed is not None else stated
     if stated is not None and deal.normal_price is None and deal.price is not None and stated < 100:
@@ -24,7 +24,8 @@ def enrich(deal: Deal, cfg: dict) -> Deal:
     if deal.store is None:
         deal.store = parse.find_store(deal.title, deal.description)
     deal.sku = deal.sku or parse.find_sku(text)
-    deal.fulfillment = classify.fulfillment(deal)
+    if not deal.fixed_fulfillment:
+        deal.fulfillment = classify.fulfillment(deal)
     deal.tags = classify.tag(deal, cfg["deal_rule"].get("price_error_pct", 85))
     return deal
 
@@ -43,11 +44,15 @@ def reject_reason(deal: Deal, cfg: dict, now: datetime | None = None) -> str | N
     inc = flt.get("include_keywords", [])
     if inc and not any(w.lower() in text for w in inc):
         return "no include word"
+    if deal.trusted:
+        return None          # an account you trust: send whatever it posts
     allow = cfg.get("stores", {}).get("allow", [])
     if allow and deal.store not in allow:
         return f"store not allowed ({deal.store or 'unknown'})"
     if deal.sale_event and not rule.get("include_sale_events", False):
         return "store-wide sale, not one item"
+    if deal.price is not None and deal.price < rule.get("min_price", 0):
+        return f"under ${rule.get('min_price')} (not worth reselling)"
     if deal.pct_off is None:
         return "no normal price found"
     if deal.pct_off < rule.get("min_pct_off", 50):

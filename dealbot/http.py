@@ -36,6 +36,19 @@ def rss_items(xml_bytes: bytes) -> list[dict]:
     return items
 
 
+def get_json(url: str, timeout: int = 20, headers: dict | None = None):
+    return json.loads(get(url, timeout=timeout, headers={"Accept": "application/json", **(headers or {})}))
+
+
+def each_feed(urls: list[str]):
+    """Yield (url, items) per feed; a broken feed is reported and skipped, not fatal."""
+    for url in urls:
+        try:
+            yield url, rss_items(get(url))
+        except Exception as e:
+            print(f"   feed failed ({type(e).__name__}: {str(e)[:80]}): {url}")
+
+
 def first(item: dict, tag: str, default: str = "") -> str:
     vals = item.get(tag)
     return vals[0][0].strip() if vals else default

@@ -5,7 +5,7 @@ import re
 from email.utils import parsedate_to_datetime
 
 from .. import parse
-from ..http import first, get, rss_items
+from ..http import each_feed, first
 from ..models import Deal
 
 _DOMAIN_RE = re.compile(r"\[\s*([a-z0-9.-]+\.[a-z]{2,})\s*\]", re.I)
@@ -21,11 +21,11 @@ def _store(title: str, desc: str) -> str | None:
     return parse.find_store(lead, title, desc)
 
 
-def fetch(cfg: dict) -> list[Deal]:
+def fetch(cfg: dict, state=None) -> list[Deal]:
     deals, seen = [], set()
     min_thumbs = cfg.get("min_thumbs", 0)
-    for url in cfg.get("feeds", []):
-        for it in rss_items(get(url)):
+    for _url, items in each_feed(cfg.get("feeds", [])):
+        for it in items:
             sid = first(it, "guid") or first(it, "link")
             if sid in seen:
                 continue

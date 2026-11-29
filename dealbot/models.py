@@ -31,6 +31,14 @@ class Deal:
     score: int | None = None         # community votes, if the source has them
     tags: list[str] = field(default_factory=list)   # price_error, clearance, ymmv...
     sale_event: bool = False         # "up to X% off" store-wide sale, not one item
+    source_label: str | None = None  # how the source is shown ("Hip2Save", "X @PriceErrors")
+    trusted: bool = False            # from an account you trust: skips the % off / store rules
+    fixed_fulfillment: bool = False  # source already knows in-store vs online (e.g. Best Buy API)
+    verdict: object = None           # AI FLIP/MAYBE/SKIP call (ai_score.Verdict), if scored
+
+    @property
+    def label(self) -> str:
+        return self.source_label or self.source.title()
 
     @property
     def key(self) -> str:
@@ -53,10 +61,15 @@ class Deal:
         return f"{self.title}\n{self.description}"
 
     def short_name(self, words: int = 8) -> str:
-        title = self.title
+        title = re.sub(r"\*[^*]{1,15}\*", " ", self.title)          # "*HOT*", "*RARE*"
+        if " | " in title:                                           # "Brand Sale | Item ONLY $10"
+            parts = title.split(" | ")
+            title = next((p for p in parts if "$" in p), parts[0])
         head, sep, tail = title.partition(":")
         if sep and len(head) <= 45 and tail.strip():   # drop "Costco In-Warehouse Offer:" style labels
             title = tail
         title = re.sub(r"^\s*(?:\[[^\]]*\]\s*)+", "", title)  # drop "[YMMV][Sam's Club]"
-        name = re.sub(r"\s*[\$(].*$", "", title).strip() or title.strip()
+        name = re.sub(r"\s*[\$(].*$", "", title)
+        name = re.sub(r"(?:\s+(?:only|just|now|for|from|starting at|as low as|under))+\s*$", "", name, flags=re.I)
+        name = name.strip() or title.strip()
         return " ".join(name.split()[:words])

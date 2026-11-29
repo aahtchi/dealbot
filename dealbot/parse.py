@@ -14,7 +14,12 @@ def money(s: str) -> float:
 def clean_html(s: str) -> str:
     s = re.sub(r"<[^>]+>", " ", s or "")
     s = html.unescape(s)
+    s = s.translate(_QUOTES)          # curly quotes -> straight, so "Macy’s" matches "Macy's"
     return re.sub(r"\s+", " ", s).strip()
+
+
+_QUOTES = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"',
+                         "–": "-", "—": "-", " ": " "})
 
 
 def price_from_title(title: str) -> float | None:

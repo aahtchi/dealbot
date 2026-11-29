@@ -6,7 +6,8 @@
 # ─────────────────────────────────────────────────────────────
 
 [deal_rule]
-min_pct_off = 50            # alert when price is at least this % below normal
+min_pct_off = 30            # at least this % below normal before the AI looks at it
+min_price = 10              # skip items cheaper than this (too cheap to be worth reselling)
 price_error_pct = 85        # at or above this, tag as a possible price error (bonus)
 max_age_hours = 12          # ignore deals posted longer ago than this
 max_alerts_per_run = 15     # safety cap so a bad run can't spam your phone
@@ -51,7 +52,62 @@ feeds = [
   "https://slickdeals.net/newsearch.php?q=walmart+clearance&searcharea=deals&searchin=first&rss=1",
   "https://slickdeals.net/newsearch.php?q=home+depot+clearance&searcharea=deals&searchin=first&rss=1",
   "https://slickdeals.net/newsearch.php?q=lowes+clearance&searcharea=deals&searchin=first&rss=1",
+  "https://slickdeals.net/newsearch.php?q=all+time+low&searcharea=deals&searchin=first&rss=1",
 ]
+
+# Ordinary deal-blog feeds. Add more as  { name = "Site", url = "https://.../feed" }
+[sources.rss]
+enabled = true
+feeds = [
+  { name = "Hip2Save", url = "https://hip2save.com/feed/" },
+  { name = "9to5Toys", url = "https://9to5toys.com/feed/" },
+]
+
+# Best Buy official API: recent price drops + stock at stores near your zip.
+# Turns on by itself once the BESTBUY_API_KEY secret exists.
+[sources.bestbuy]
+enabled = true
+min_pct = 30               # only ask Best Buy for items at least this % off
+lookback_hours = 24        # price changed within this many hours
+radius_miles = 15          # "near you" distance for the in-store check
+stock_lookups_per_run = 5  # store checks per run (each is one API call)
+
+# Woot official API (Clearance + everything). Needs WOOT_API_KEY.
+# Woot allows 1,000 requests a day, so this runs every 15 minutes, not every 5.
+[sources.woot]
+enabled = true
+every_minutes = 15
+feeds = ["Clearance", "All"]
+max_pages = 3
+
+# Deal accounts you follow on X. Needs X_BEARER_TOKEN (X API is pay-per-use).
+# trust_all = true: everything they post is sent, even without a % off.
+[sources.x]
+enabled = true
+accounts = ["PriceErrors", "thedealsguy_"]
+every_minutes = 10         # lower = faster but costs more
+max_per_check = 10         # most new posts read per account per check
+trust_all = true
+
+# Deals in YOUR OWN Discord server (e.g. Divine Resale channels you clicked "Follow" on).
+# Your bot reads every channel in your server automatically. Needs DISCORD_BOT_TOKEN.
+[sources.discord]
+enabled = true
+first_run_limit = 10       # on the very first check, only look at the last 10 posts per channel
+skip_channels = ["general"]
+
+# ── AI "worth flipping?" verdicts ─────────────────────────────
+# Needs ANTHROPIC_API_KEY. Without it, alerts go out unscored as before.
+[ai]
+enabled = true
+model = "claude-opus-5-5"
+effort = "low"             # low = fastest answers; "medium" / "high" think harder but slower
+max_per_run = 25           # most deals scored per run (cost safety net)
+parallel = 6               # deals scored at the same time
+
+# 👍 / 👎 buttons on each alert. Needs NTFY_TOPIC_FEEDBACK.
+[feedback]
+topic_env = "NTFY_TOPIC_FEEDBACK"
 
 # ── Where alerts go ───────────────────────────────────────────
 # Each [[route]] is one alert stream. A deal goes to every route it matches.
@@ -65,7 +121,8 @@ name = "Phone - In-store"
 notifier = "ntfy"
 target_env = "NTFY_TOPIC_INSTORE"
 fulfillment = ["in_store", "both"]
-min_pct = 50
+min_pct = 30
+verdicts = ["FLIP", "MAYBE", "none"]   # "none" = not scored (AI off or failed)
 priority = "high"
 
 [[route]]
@@ -73,8 +130,19 @@ name = "Phone - Online"
 notifier = "ntfy"
 target_env = "NTFY_TOPIC_ONLINE"
 fulfillment = ["online"]
-min_pct = 50
+min_pct = 30
+verdicts = ["FLIP", "MAYBE", "none"]
 priority = "default"
+
+# Everything the AI called SKIP, so you can browse and double-check it. Never buzzes.
+[[route]]
+name = "Phone - Skipped"
+notifier = "ntfy"
+target_env = "NTFY_TOPIC_SKIPPED"
+fulfillment = ["in_store", "online", "both"]
+min_pct = 30
+verdicts = ["SKIP"]
+priority = "min"
 
 # Discord example for later (remove the # signs and add the secret to turn it on):
 # [[route]]
