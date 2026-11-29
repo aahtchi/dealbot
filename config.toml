@@ -1,0 +1,97 @@
+# ─────────────────────────────────────────────────────────────
+#  Deal bot settings. Edit this file to change what you get alerted on.
+#  Lines starting with # are notes and are ignored.
+#  Secrets (ntfy topics, Discord webhooks, API keys) do NOT go here:
+#  they live in GitHub Secrets / your local .env file.
+# ─────────────────────────────────────────────────────────────
+
+[deal_rule]
+min_pct_off = 50            # alert when price is at least this % below normal
+price_error_pct = 85        # at or above this, tag as a possible price error (bonus)
+max_age_hours = 12          # ignore deals posted longer ago than this
+max_alerts_per_run = 15     # safety cap so a bad run can't spam your phone
+include_sale_events = false # "Up to 75% off sitewide" style posts (no single item)
+
+[area]
+city = "Arlington, VA"
+zip = "22201"
+
+# Stores to keep. Leave the list empty ([]) to allow every store.
+[stores]
+allow = ["Amazon", "Walmart", "Target", "Best Buy", "Home Depot", "Lowe's",
+         "Costco", "Sam's Club", "Kohl's", "Macy's", "Woot", "Dick's Sporting Goods",
+         "Academy Sports", "Staples", "Office Depot", "Ulta", "Sephora", "Nike",
+         "Adidas", "Lego", "GameStop", "Wayfair", "Dell", "Lenovo", "Newegg", "B&H"]
+
+# Words that make a deal get skipped (checked in title + description, any case).
+[filters]
+exclude_keywords = ["gift card", "giftcard", "refurbished", "renewed", "pre-owned",
+                    "subscription", "membership", "ebook", "kindle edition",
+                    "digital code", "credit card", "streaming", "app store",
+                    "audible", "magazine", "insurance"]
+# If you add words here, ONLY deals containing one of them are kept.
+include_keywords = []
+
+# ── Where deals come from ─────────────────────────────────────
+[sources.dealnews]
+enabled = true
+feeds = ["https://www.dealnews.com/?rss=1"]
+
+[sources.slickdeals]
+enabled = true
+min_thumbs = 0              # community vote score needed (Slickdeals only)
+feeds = [
+  "https://slickdeals.net/newsearch.php?mode=frontpage&searcharea=deals&searchin=first&rss=1",
+  "https://slickdeals.net/newsearch.php?mode=popdeals&searcharea=deals&searchin=first&rss=1",
+  "https://slickdeals.net/newsearch.php?q=clearance&searcharea=deals&searchin=first&rss=1",
+  "https://slickdeals.net/newsearch.php?q=price+error&searcharea=deals&searchin=first&rss=1",
+  "https://slickdeals.net/newsearch.php?q=in-store&searcharea=deals&searchin=first&rss=1",
+  "https://slickdeals.net/newsearch.php?q=ymmv&searcharea=deals&searchin=first&rss=1",
+  "https://slickdeals.net/newsearch.php?q=target+clearance&searcharea=deals&searchin=first&rss=1",
+  "https://slickdeals.net/newsearch.php?q=walmart+clearance&searcharea=deals&searchin=first&rss=1",
+  "https://slickdeals.net/newsearch.php?q=home+depot+clearance&searcharea=deals&searchin=first&rss=1",
+  "https://slickdeals.net/newsearch.php?q=lowes+clearance&searcharea=deals&searchin=first&rss=1",
+]
+
+# ── Where alerts go ───────────────────────────────────────────
+# Each [[route]] is one alert stream. A deal goes to every route it matches.
+# target_env = the NAME of the secret that holds the ntfy topic / Discord webhook.
+#   fulfillment: "in_store", "online", "both"
+#   min_pct / max_pct: % off range for this stream (use for Discord tiers later)
+#   stores: limit to these stores ([] = any)
+
+[[route]]
+name = "Phone - In-store"
+notifier = "ntfy"
+target_env = "NTFY_TOPIC_INSTORE"
+fulfillment = ["in_store", "both"]
+min_pct = 50
+priority = "high"
+
+[[route]]
+name = "Phone - Online"
+notifier = "ntfy"
+target_env = "NTFY_TOPIC_ONLINE"
+fulfillment = ["online"]
+min_pct = 50
+priority = "default"
+
+# Discord example for later (remove the # signs and add the secret to turn it on):
+# [[route]]
+# name = "Discord - In-store"
+# notifier = "discord"
+# target_env = "DISCORD_WEBHOOK_INSTORE"
+# fulfillment = ["in_store", "both"]
+# min_pct = 50
+
+# ── "Check local stock" links for in-store alerts ─────────────
+# {q} is replaced with the item's SKU/UPC if known, otherwise its name.
+[stock_links]
+"Walmart"    = "https://www.walmart.com/search?q={q}"
+"Target"     = "https://www.target.com/s?searchTerm={q}"
+"Home Depot" = "https://www.homedepot.com/s/{q}"
+"Lowe's"     = "https://www.lowes.com/search?searchTerm={q}"
+"Best Buy"   = "https://www.bestbuy.com/site/searchpage.jsp?st={q}"
+"Costco"     = "https://www.costco.com/CatalogSearch?keyword={q}"
+"Kohl's"     = "https://www.kohls.com/search.jsp?search={q}"
+"Sam's Club" = "https://www.samsclub.com/s/{q}"

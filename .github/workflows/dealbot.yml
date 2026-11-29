@@ -1,0 +1,56 @@
+name: Deal Bot
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"   # every 30 min (GitHub may start it a few minutes late)
+  workflow_dispatch: {}       # adds a "Run workflow" button in the Actions tab
+
+concurrency:
+  group: dealbot
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The "already alerted" memory. Each run starts clean, so we restore the
+      # newest saved copy, then save a fresh copy at the end.
+      - name: Restore alert memory
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: dealbot-state-${{ github.run_id }}
+          restore-keys: dealbot-state-
+
+      - name: Run tests
+        run: python -m pip install --quiet pytest && python -m pytest tests -q
+
+      - name: Run deal bot
+        env:
+          NTFY_TOPIC_INSTORE: ${{ secrets.NTFY_TOPIC_INSTORE }}
+          NTFY_TOPIC_ONLINE: ${{ secrets.NTFY_TOPIC_ONLINE }}
+        run: python -m dealbot
+
+      # Download the running alerts spreadsheet from any run's page (Artifacts section).
+      - name: Publish alerts log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: alerts-log
+          path: state/alerts_log.csv
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Save alert memory
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: dealbot-state-${{ github.run_id }}
