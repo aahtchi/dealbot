@@ -12,6 +12,11 @@ from dealbot.models import BOTH, ONLINE, Deal
 from dealbot.sources import bestbuy, woot, x_accounts
 from dealbot.state import State
 
+from datetime import datetime, timedelta, timezone
+
+# Always "an hour ago", so tests never go stale as real days pass.
+RECENT = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
 CFG = tomllib.loads((Path(__file__).resolve().parent.parent / "config.toml").read_text(encoding="utf-8"))
 
 
@@ -69,7 +74,7 @@ def test_x_reads_only_new_posts_and_trusts_them(monkeypatch, tmp_path):
         if "/users/by/username/" in url:
             return {"data": {"id": "42"}}
         return {"data": [{"id": "900", "text": "PRICE ERROR: Ninja Air Fryer $14.99 at Walmart https://t.co/abc",
-                          "created_at": "2026-11-28T20:00:00.000Z",
+                          "created_at": RECENT,
                           "entities": {"urls": [{"expanded_url": "https://www.walmart.com/ip/ninja/123456789"}]}}]}
 
     monkeypatch.setattr(x_accounts, "get_json", fake)
